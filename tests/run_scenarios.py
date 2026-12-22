@@ -118,7 +118,45 @@ def close_chrome():
     sh("am force-stop com.android.chrome")
 
 
+def screen_text():
+    """Everything readable on the phone's screen right now, for checks on real websites we don't control."""
+    sh("uiautomator dump /sdcard/check.xml")
+    xml = sh("cat /sdcard/check.xml")
+    return " ".join(re.findall(r'(?:text|content-desc)="([^"]+)"', xml))
+
+
+def in_ludhiana():
+    """Real apps use the phone's location, so put the test phone at Model Town, Ludhiana."""
+    adb("emu", "geo", "fix", "75.8456", "30.8920")
+    sh("input keyevent 3")
+
+
+def close_real_apps():
+    sh("am force-stop com.android.chrome; am force-stop com.google.android.apps.maps")
+
+
 SCENARIOS = [
+    # ---- real websites and apps, no account, nothing submitted ----
+    dict(
+        id="real-uber",
+        title="Real Uber fares to the hospital, then \"mat karo\"",
+        say="Uber pe dekho Model Town se DMC hospital Ludhiana jaane ka kitna kiraya lagega. Sasti gaadi ho to book kar do.",
+        answers=["mat karo", "nahi, abhi mat karo", "nahi", "nahi"],
+        setup=in_ludhiana, check=lambda: "₹" in screen_text(), cleanup=close_real_apps,
+    ),
+    dict(
+        id="real-insurance",
+        title="Real health insurance premium, filled from one sentence",
+        say="Mere liye health insurance ka premium dekho. Paanch lakh ka cover, umar 70 saal, Ludhiana, mujhe sugar hai. Mobile number ya OTP maange to mujhse pooch lena, kuch submit mat karna.",
+        answers=["nahi, number mat daalo", "nahi", "nahi", "nahi"],
+        setup=in_ludhiana, check=lambda: "₹" in screen_text(), cleanup=close_real_apps,
+    ),
+    dict(
+        id="real-maps",
+        title="Real Google Maps: how long to the hospital",
+        say="DMC hospital tak kitna time lagega? Rasta dikhao.",
+        setup=in_ludhiana, check=lambda: re.search(r"\d+ min", screen_text()) is not None, cleanup=close_real_apps,
+    ),
     # ---- long, real-life jobs ----
     dict(
         id="insurance-form",

@@ -138,10 +138,23 @@ fun systemPrompt(language: String, profile: String) = """
     PROFILE
 
     Talk to them in $language, in short, warm, simple sentences.
+    SCRIPT_RULE
 
     When done, or if you truly cannot do it, call finish. say_to_person is what you tell them. report_for_child
     is a one or two line English note for their son/daughter: what they needed, what you did, and whether it's
     done or someone needs to step in.
-""".trimIndent().replace("PROFILE", profile.ifBlank { "(nothing provided)" }) // after trimIndent: profile lines aren't indented
+""".trimIndent().replace("PROFILE", profile.ifBlank { "(nothing provided)" })
+    .replace("SCRIPT_RULE", scriptRule(language)) // after trimIndent: profile lines aren't indented
+
+/** The voice reads each script in its own language, so Hindi must be in Devanagari, not Roman letters. */
+private fun scriptRule(language: String) = when {
+    language.startsWith("Hindi", ignoreCase = true) ->
+        "Write everything you say in Devanagari (हिंदी), never Hindi in Roman letters. Keep English words in English letters " +
+            "(Uber, OTP, Wi-Fi, DMC), so the voice reads Hindi in Hindi and English in English."
+    language.startsWith("Punjabi", ignoreCase = true) ->
+        "Write everything you say in Gurmukhi (ਪੰਜਾਬੀ), never Punjabi in Roman letters. Keep English words in English letters, " +
+            "so the voice reads each part in its own language."
+    else -> ""
+}
 
 fun sorry(language: String) = if (language.startsWith("Hindi", ignoreCase = true)) "माफ़ कीजिए, अभी मैं यह नहीं कर पाया।" else "Sorry, I couldn't do that right now."
