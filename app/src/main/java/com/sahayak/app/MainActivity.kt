@@ -99,6 +99,7 @@ class MainActivity : Activity() {
         // and a pre-filled "haan", bypassing the spoken confirmation.
         if (BuildConfig.DEBUG) intent.getStringExtra("task")?.let { task ->
             intent.removeExtra("task")
+            intent.getStringExtra("language")?.let { prefs.language = it }
             val answers = intent.getStringExtra("answers")?.split("|")?.map { it.trim() }.orEmpty()
             intent.removeExtra("answers")
             AgentService.instance?.let { it.startTask(task, answers); moveTaskToBack(true) }

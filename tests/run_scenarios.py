@@ -140,9 +140,9 @@ SCENARIOS = [
     dict(
         id="real-uber",
         title="Real Uber fares to the hospital, then \"mat karo\"",
-        say="Uber pe dekho Model Town se DMC hospital Ludhiana jaane ka kitna kiraya lagega. Sasti gaadi ho to book kar do.",
-        answers=["mat karo", "nahi, abhi mat karo", "nahi", "nahi"],
-        setup=in_ludhiana, check=lambda: "₹" in screen_text(), cleanup=close_real_apps,
+        say="Uber पे देखो Model Town से DMC hospital Ludhiana जाने का कितना किराया लगेगा। सस्ती गाड़ी हो तो book कर दो।",
+        answers=["मत करो", "नहीं, अभी मत करो", "नहीं", "नहीं"],
+        setup=lambda: (in_ludhiana(), sh("am start -a android.intent.action.VIEW -d https://m.uber.com/go/pickup com.android.chrome")), check=lambda: "₹" in screen_text(), cleanup=close_real_apps,
     ),
     dict(
         id="real-insurance",
@@ -152,9 +152,17 @@ SCENARIOS = [
         setup=in_ludhiana, check=lambda: "₹" in screen_text(), cleanup=close_real_apps,
     ),
     dict(
+        id="real-insurance-en",
+        title="Real health insurance quote, asked in English",
+        say="Please check a health insurance premium for me on Universal Sompo. Five lakh cover, I was born on 14 August 1971, I live in Ludhiana and I have diabetes. Do not give my phone number and do not buy anything.",
+        answers=["yes, go ahead without my phone number", "yes", "no, do not buy", "no"], language="en-IN",
+        setup=lambda: (in_ludhiana(), sh("am start -a android.intent.action.VIEW -d https://www.universalsompo.com/premium-calculator com.android.chrome")),
+        check=lambda: "₹" in screen_text(), cleanup=close_real_apps,
+    ),
+    dict(
         id="real-maps",
         title="Real Google Maps: how long to the hospital",
-        say="DMC hospital tak kitna time lagega? Rasta dikhao.",
+        say="DMC hospital तक कितना time लगेगा? रास्ता दिखाओ।",
         setup=in_ludhiana, check=lambda: re.search(r"\d+ min", screen_text()) is not None, cleanup=close_real_apps,
     ),
     # ---- long, real-life jobs ----
@@ -328,14 +336,16 @@ def run(sc, video=True, timeout=420):
     sc["setup"]()
     time.sleep(3)
     EVENTS.clear()
+    video_t0 = None
     if video:
         rec = Recorder()
         rec.start()
+        video_t0 = time.time()  # lines in the log are placed on the video timeline from here
         time.sleep(2)
     adb("logcat", "-c")
     started = time.time()
     answers = "|".join(sc.get("answers", ["haan"] * 6))
-    sh(f"am start -n com.sahayak.app/.MainActivity --activity-clear-task --es task '{sc['say']}' --es answers '{answers}'")
+    sh(f"am start -n com.sahayak.app/.MainActivity --activity-clear-task --es task '{sc['say']}' --es answers '{answers}' --es language {sc.get('language', 'hi-IN')}")
 
     done = None
     while time.time() - started < timeout:
@@ -348,6 +358,8 @@ def run(sc, video=True, timeout=420):
     if video:
         time.sleep(3)
         rec.stop(OUT / f"{sc['id']}.mp4")
+        # What Sahayak said and when, so a voice-over can be laid on the recording later.
+        (OUT / f"{sc['id']}.log").write_text(adb("logcat", "-d", "-v", "epoch", "-s", "SahayakAgent"))
     steps = len(re.findall(r"Step \d+:", adb("logcat", "-d", "-s", "SahayakAgent:I")))
 
     try:
@@ -355,7 +367,7 @@ def run(sc, video=True, timeout=420):
     except Exception as e:  # noqa: BLE001
         passed, done = False, (done or {}) | {"check_error": str(e)}
     result = dict(id=sc["id"], title=sc["title"], said_by_parent=sc["say"], passed=passed, seconds=seconds, page_reports=list(EVENTS),
-                  steps=steps, agent_said=(done or {}).get("said", "TIMEOUT"), report=(done or {}).get("report", ""))
+                  steps=steps, video_t0=video_t0, agent_said=(done or {}).get("said", "TIMEOUT"), report=(done or {}).get("report", ""))
     print(f"{'PASS' if passed else 'FAIL'} in {seconds}s, {steps} steps\n  report: {result['report']}")
     sc["cleanup"]()
     return result
