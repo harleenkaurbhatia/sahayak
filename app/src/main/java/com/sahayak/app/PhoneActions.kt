@@ -8,11 +8,18 @@ import android.graphics.Path
 import android.graphics.Rect
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /** The things the agent can physically do on the phone. Each returns a short result for Claude. */
-class PhoneActions(private val service: AccessibilityService, private val screen: ScreenReader) {
+class PhoneActions(
+    private val service: AccessibilityService,
+    private val screen: ScreenReader,
+    /** Lets touches fall through our own floating button, which may be sitting on top of the target. */
+    private val bubblePassThrough: (Boolean) -> Unit,
+) {
 
     private fun node(id: Int) = screen.nodes[id] ?: throw IllegalArgumentException("No element [$id] on the current screen")
 
@@ -26,8 +33,12 @@ class PhoneActions(private val service: AccessibilityService, private val screen
             for (i in 0 until n.childCount) n.getChild(i)?.let { collect(it, depth + 1) }
         }
         screen.nodes[id]?.let { collect(it, 0) }
+        // Icon-only buttons often have no text, just an id like "btn_send".
+        if (parts.isEmpty()) screen.nodes[id]?.viewIdResourceName?.substringAfterLast('/')?.let { parts.add(it.replace(Regex("[_-]"), " ")) }
         return parts.joinToString(" ").replace(Regex("\\s+"), " ").trim()
     }
+
+    fun visibleLabels(): List<String> = screen.nodes.keys.map(::nodeLabel)
 
     /** Id of the smallest listed element under a screen point, so coordinate taps get the same safety checks. */
     fun elementAt(x: Int, y: Int): Int? = screen.nodes.entries
@@ -38,9 +49,14 @@ class PhoneActions(private val service: AccessibilityService, private val screen
     suspend fun tap(id: Int): String {
         var n: AccessibilityNodeInfo? = node(id)
         while (n != null && !n.isClickable) n = n.parent
+        if (node(id).isEditable) keyboard(true) // tapped for the parent to type in themselves, e.g. a password
         if (n != null && n.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return "Tapped [$id]"
         val r = Rect().also { node(id).getBoundsInScreen(it) }
         return tapAt(r.centerX(), r.centerY())
+    }
+
+    fun keyboard(show: Boolean) {
+        service.softKeyboardController.showMode = if (show) AccessibilityService.SHOW_MODE_AUTO else AccessibilityService.SHOW_MODE_HIDDEN
     }
 
     suspend fun longPress(id: Int): String {
@@ -56,6 +72,7 @@ class PhoneActions(private val service: AccessibilityService, private val screen
         val n = node(id)
         if (n.isPassword) return "Refused: [$id] is a password/PIN field. Ask the person to type it themselves."
         if (!n.isEditable) return "Element [$id] is not a text field"
+        keyboard(false) // it would cover half the form
         n.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -96,9 +113,7 @@ class PhoneActions(private val service: AccessibilityService, private val screen
         val launchable = pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), PackageManager.MATCH_ALL
         )
-        val wanted = name.lowercase().trim()
-        val match = launchable.firstOrNull { it.loadLabel(pm).toString().lowercase() == wanted }
-            ?: launchable.firstOrNull { it.loadLabel(pm).toString().lowercase().contains(wanted) }
+        val match = PhoneHealth.bestMatch(name, launchable) { it.loadLabel(pm).toString() }
             ?: return "No app called \"$name\". Installed: " +
                 launchable.joinToString(", ") { it.loadLabel(pm).toString() }.take(1500)
         val intent = pm.getLaunchIntentForPackage(match.activityInfo.packageName)
@@ -107,7 +122,17 @@ class PhoneActions(private val service: AccessibilityService, private val screen
         return "Opened ${match.loadLabel(pm)}"
     }
 
+    /** False if Android never reports back (it can drop the callback during a system config change). */
     private suspend fun gesture(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
+        try {
+            bubblePassThrough(true)
+            delay(100) // the window manager needs a moment to apply it
+            withTimeoutOrNull(durationMs + 3_000) { dispatch(x1, y1, x2, y2, durationMs) } ?: false
+        } finally {
+            bubblePassThrough(false)
+        }
+
+    private suspend fun dispatch(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
         suspendCancellableCoroutine { cont ->
             val path = Path().apply { moveTo(x1, y1); lineTo(x2, y2) }
             val g = GestureDescription.Builder()

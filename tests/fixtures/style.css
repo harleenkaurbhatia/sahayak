@@ -1,0 +1,4 @@
+body{font-family:sans-serif;margin:16px;font-size:17px;color:#222}h1{font-size:23px}
+label{display:block;margin:14px 0 4px}input:not([type=radio]):not([type=checkbox]),select{width:100%;padding:11px;font-size:17px;box-sizing:border-box}
+button{padding:14px 18px;font-size:18px;margin:16px 8px 16px 0;background:#0b57d0;color:#fff;border:0;border-radius:8px}
+.err{color:#b00020}.card{border:1px solid #bbb;border-radius:8px;padding:14px;margin:10px 0}.hide{display:none}

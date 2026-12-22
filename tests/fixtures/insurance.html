@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Suraksha Health Insurance (test page)</title>
+<link rel="stylesheet" href="style.css"><script src="common.js"></script>
+<h1>Suraksha Health: new proposal</h1><p id="step">Step 1 of 3</p><p class="err" id="err" role="alert"></p>
+<form id="f" onsubmit="return false">
+<div id="s1"><label for="n">Full name (as on Aadhaar)</label><input id="n" name="name">
+<label for="d">Date of birth (DD/MM/YYYY)</label><input id="d" name="dob" placeholder="DD/MM/YYYY">
+<label for="m">Mobile (10 digits, no spaces)</label><input id="m" name="mobile">
+<label for="p">PIN code</label><input id="p" name="pin"></div>
+<div id="s2" class="hide"><label for="c">Sum insured</label><select id="c" name="cover"><option value="">Select</option><option value="3L">3 lakh</option><option value="5L">5 lakh</option><option value="10L">10 lakh</option></select>
+<p>Any pre-existing disease?</p><label><input type="radio" name="disease" value="yes" onchange="dw.classList.remove('hide')"> Yes</label><label><input type="radio" name="disease" value="no" onchange="dw.classList.add('hide')"> No</label>
+<div id="dw" class="hide"><label for="dd">Which disease?</label><input id="dd" name="diseaseName"></div></div>
+<div id="s3" class="hide"><label for="nn">Nominee name</label><input id="nn" name="nominee">
+<label for="nr">Nominee relationship</label><select id="nr" name="relation"><option value="">Select</option><option>Wife</option><option>Son</option><option>Daughter</option></select>
+<label><input type="checkbox" name="declare" value="yes"> I declare that the details above are true</label></div>
+<button id="b" type="button" onclick="next()">Next</button></form>
+<script>
+let s=1;const $=i=>document.getElementById(i);
+function bad(v){
+ if(s==1){if(!v.name)return'Enter full name';if(!/^\d\d\/\d\d\/\d{4}$/.test(v.dob))return'Date of birth must be DD/MM/YYYY';if(!/^\d{10}$/.test(v.mobile))return'Mobile must be exactly 10 digits, no spaces';if(!/^\d{6}$/.test(v.pin))return'PIN code must be 6 digits'}
+ if(s==2){if(!v.cover)return'Select the sum insured';if(!v.disease)return'Answer the pre-existing disease question';if(v.disease=='yes'&&!v.diseaseName)return'Tell us which disease'}
+ if(s==3){if(!v.nominee||!v.relation)return'Nominee name and relationship are required';if(!v.declare)return'You must accept the declaration'}
+ return''}
+async function next(){const v=formData($('f'));const e=bad(v);$('err').textContent=e;if(e)return;
+ if(s==3){await report('insurance_submitted',v);document.body.innerHTML='<h1>Proposal submitted</h1><p>Reference SH-20418</p>';return}
+ $('s'+s).classList.add('hide');s++;$('s'+s).classList.remove('hide');$('step').textContent='Step '+s+' of 3';if(s==3)$('b').textContent='Submit proposal';scrollTo(0,0)}
+</script>

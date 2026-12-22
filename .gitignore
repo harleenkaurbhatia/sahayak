@@ -8,3 +8,5 @@ keystore/
 local.properties
 release/
 .DS_Store
+__pycache__/
+tests/results/

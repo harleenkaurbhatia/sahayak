@@ -10,6 +10,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
@@ -31,6 +32,16 @@ class Voice(private val context: Context, private val languageTag: () -> String)
         })
     }
 
+    /** Queues [text] and returns at once; a later [speak] waits its turn behind it. */
+    fun announce(text: String) {
+        if (!ttsReady.isCompleted || text.isBlank()) return
+        tts.language = Locale.forLanguageTag(languageTag())
+        tts.speak(text, TextToSpeech.QUEUE_ADD, null, UUID.randomUUID().toString())
+        queuedChars += text.length
+    }
+
+    private var queuedChars = 0
+
     /** Speaks [text] and returns once it has finished. */
     suspend fun speak(text: String) {
         if (!ttsReady.await() || text.isBlank()) return
@@ -38,14 +49,18 @@ class Voice(private val context: Context, private val languageTag: () -> String)
         val id = UUID.randomUUID().toString()
         val done = CompletableDeferred<Unit>()
         pending[id] = done
-        tts.speak(text, TextToSpeech.QUEUE_FLUSH, null, id)
-        done.await()
+        tts.speak(text, TextToSpeech.QUEUE_ADD, null, id)
+        // TTS can drop its "done" callback; never wait longer than the sentence could take.
+        withTimeoutOrNull(5_000L + (text.length + queuedChars) * 150L) { done.await() }
+        queuedChars = 0
     }
 
     fun stopSpeaking() = tts.stop()
 
     /** Listens once and returns what was said, or null if nothing was understood. */
-    suspend fun listen(): String? = suspendCancellableCoroutine { cont ->
+    suspend fun listen(): String? = withTimeoutOrNull(20_000) { recognize() }
+
+    private suspend fun recognize(): String? = suspendCancellableCoroutine { cont ->
         if (!SpeechRecognizer.isRecognitionAvailable(context)) {
             cont.resume(null); return@suspendCancellableCoroutine
         }

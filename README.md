@@ -11,7 +11,8 @@ screen and does it on the phone itself.
  🎤 tap ─► SpeechRecognizer (hi-IN) ─► "PDF nahi khul raha"
                                           │
           ┌───────────────────────────────▼───────────────────────────────┐
-          │  loop (max 25 steps)                                          │
+          │  simple command ("neeche karo")? do it, no AI                 │
+          │  otherwise loop (max 60 steps)                                │
           │   observe: accessibility tree → numbered element list         │
           │            + 540px screenshot                                 │
           │   think:   Claude (tool use) picks the next actions           │
@@ -26,11 +27,16 @@ screen and does it on the phone itself.
 |---|---|
 | `AgentService.kt` | Accessibility service: floating mic bubble, session lifecycle |
 | `ScreenReader.kt` | Accessibility tree → compact `[id] Button "Send" {click} @(x,y)` list, plus screenshot |
+| `Consent.kt` | What counts as a yes, and which buttons need one |
+| `InstantCommands.kt` | "Neeche karo", "WhatsApp kholo", "torch jalao": done without the AI |
+| `StepRunner.kt` | Runs several actions from one reply; re-finds each target, skips the rest if the screen changed |
+| `ScreenWatch.kt` | Waits until the screen has reacted, instead of a fixed pause; notices taps that did nothing |
+| `PhoneHealth.kt` | Battery, storage, memory, network, DNS, sound; jumps straight to the right settings page |
 | `PhoneActions.kt` | Taps (node click → gesture fallback), typing, swipes, global keys, launching apps |
 | `ToolRunner.kt` | Executes actions + safety gates + system prompt, shared by both brains |
 | `BridgeAgent.kt` | Brain #1: asks Claude Code on the child's computer via `bridge/bridge.py` (no API key on the phone) |
 | `Agent.kt` | Brain #2: calls the Claude API directly with a key |
-| `bridge/bridge.py` | Localhost server that turns each screen into a `claude -p` call with a JSON-schema'd action reply |
+| `bridge/bridge.py` | Localhost server that keeps one Claude Code process open per help session and streams its actions |
 | `Voice.kt` | Speech-to-text and text-to-speech in Hindi / English / Punjabi |
 | `ChildNotifier.kt` | SMS to the son/daughter: "Papa got stuck on X, here's what happened" |
 
@@ -41,7 +47,9 @@ screen and does it on the phone itself.
 - **Voice in their language.** Typing a question into ChatGPT is exactly the skill they don't have.
 - **Act, don't instruct.** Step-by-step guidance still fails at "where is the three-dot menu?".
 - **Money is human-in-the-loop, enforced in code.** The prompt tells the agent to confirm amount + recipient
-  out loud, *and* `Agent.kt` blocks any tap on a pay/send-looking button unless the last spoken answer was a yes.
+  out loud, *and* `Consent.kt` blocks any tap on a pay/send-looking button unless the parent said yes to a question about
+  exactly that. "No" beats "yes" in any mix ("theek nahi hai", "mat karo"), one yes opens one button, and a ₹ amount
+  on the button must match the amount that was read out.
 - **Never types PINs/passwords/OTPs.** Password fields are refused at the action layer; the agent asks the
   parent to enter the UPI PIN themselves. It is also told to stop and warn on scam patterns.
 - **Every request ends with the job done, not advice.** "What does this mean?" ends with the reply sent;
@@ -63,9 +71,43 @@ screen and does it on the phone itself.
 - Banking/UPI screens often block screenshots (FLAG_SECURE); the agent falls back to the element list.
 - Play Store restricts Accessibility-API apps, so this ships as a sideloaded APK.
 - Bookings (cabs, flights, groceries, tickets) use the same generic loop but haven't been demoed end to end:
-  the emulator has neither those apps nor real accounts, and payments need the parent's UPI PIN.
+  the emulator has neither those apps nor real accounts, and payments need the parent's UPI PIN. Cab booking,
+  an insurance form and a website signup are tested on practice pages in `tests/fixtures/`.
+- Not yet tried on a real phone. If the phone itself freezes completely, Sahayak freezes with it; it can only help
+  while the phone still responds.
 - The API key is stored in plain app preferences, fine for a family prototype, not for production
   (a real version would proxy through a backend).
+
+## Speed: before and after
+
+Emulator, Claude Code as the brain, same model (Opus 5.5), December 2026, one run each:
+
+| Request | Before | After |
+|---|---|---|
+| Three-page insurance form | gave up after 7 min | 74 s |
+| Website account, with a taken username and an SMS code | 380 s | 100 s |
+| Cab to the hospital | 345 s | 54 s |
+| Cab, but the parent says "mat karo" at the end | 221 s | 42 s, nothing booked |
+| Wi-Fi connected but nothing loads (wrong private DNS) | 245 s | 48 s |
+| Airplane mode left on | 293 s | 55 s |
+
+Median thinking time per step went from 9.5 s to about 2 s. Most of that came from keeping one Claude Code process open
+instead of starting one, plugins included, at every step. The "before" runs shared the computer with app builds for part
+of the time, so treat them as approximate.
+
+Several of the ideas come from [Freefall](https://github.com/walidboulanouar/freefall) (MIT), an open-source desktop voice
+agent: commands that skip the AI, acting while the reply is still being written, waiting for the screen instead of
+sleeping, re-checking targets, and keeping the model process warm. Reimplemented here in Kotlin for Android; no code copied.
+
+## Tests
+
+```bash
+./gradlew testDebugUnitTest                  # consent, instant commands, screen timing, streaming
+python3 -m unittest tests/test_bridge.py
+tests/setup_emulator.sh && python3 tests/run_scenarios.py    # breaks an emulator, asks for help, checks the result
+```
+
+The scenario tests judge the phone's real state, or what a practice website actually received, never what the agent claims.
 
 ## Demos (emulator, Claude Code as the brain)
 

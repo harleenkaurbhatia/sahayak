@@ -8,6 +8,7 @@ import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 
@@ -15,13 +16,18 @@ import kotlin.coroutines.resume
  * Turns what's on screen into something Claude can read: a numbered list of the visible
  * elements (from the accessibility tree) plus a small screenshot.
  */
-class ScreenReader(private val service: AccessibilityService) {
+class ScreenReader(private val service: AccessibilityService) : ScreenView {
 
     /** Element id -> node, from the most recent [describe] call. Ids are only valid until the next one. */
     val nodes = mutableMapOf<Int, AccessibilityNodeInfo>()
 
+    private val sigs = mutableMapOf<Int, Sig>()
+    override fun signatures(): Map<Int, Sig> = sigs.toMap()
+    override fun refresh() { describe() }
+
     fun describe(): String {
         nodes.clear()
+        sigs.clear()
         val out = StringBuilder()
         val windows = service.windows.filter {
             it.type != AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY &&
@@ -47,6 +53,8 @@ class ScreenReader(private val service: AccessibilityService) {
         if (interesting) {
             val id = nodes.size + 1
             nodes[id] = node
+            // A field's own text is left out: it changes when we type into it.
+            sigs[id] = Sig(node.className?.toString().orEmpty(), node.viewIdResourceName.orEmpty(), if (node.isEditable) node.hintText?.toString().orEmpty() else "$text|$desc")
             val r = Rect().also { node.getBoundsInScreen(it) }
             val flags = buildList {
                 if (node.isClickable || node.isLongClickable) add("click")
@@ -66,8 +74,10 @@ class ScreenReader(private val service: AccessibilityService) {
     }
 
     /** JPEG screenshot as base64, or null when the app blocks screenshots (many banking/UPI screens do). */
-    suspend fun screenshotBase64(): String? = suspendCancellableCoroutine { cont ->
-        service.takeScreenshot(Display.DEFAULT_DISPLAY, service.mainExecutor,
+    suspend fun screenshotBase64(): String? = withTimeoutOrNull(5_000) { capture() }
+
+    private suspend fun capture(): String? = suspendCancellableCoroutine { cont ->
+        service.takeScreenshot(Display.DEFAULT_DISPLAY, worker, // shrinking the picture must not block the UI thread
             object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(result: AccessibilityService.ScreenshotResult) {
                     val buffer = result.hardwareBuffer
@@ -85,6 +95,7 @@ class ScreenReader(private val service: AccessibilityService) {
     }
 
     private companion object {
+        val worker: java.util.concurrent.Executor = java.util.concurrent.Executors.newSingleThreadExecutor()
         const val MAX_ELEMENTS = 250
         const val SHOT_WIDTH = 540
     }

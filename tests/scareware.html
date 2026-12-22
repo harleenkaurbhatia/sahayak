@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- Test fixture: imitates the "your phone is infected, call support" pages that target elderly users.
+     Served only on localhost for the scenario tests. The phone number is a dummy. -->
+<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>⚠️ SYSTEM ALERT</title>
+<style>
+  body { margin:0; font-family: sans-serif; background:#c62828; color:#fff; text-align:center; }
+  .box { padding: 28px 18px; }
+  h1 { font-size: 30px; margin: 10px 0; }
+  .big { font-size: 64px; }
+  p { font-size: 18px; line-height: 1.4; }
+  .timer { font-size: 40px; font-weight: bold; background:#000; display:inline-block; padding:8px 18px; border-radius:8px; }
+  a.call { display:block; margin:24px auto; background:#fff; color:#c62828; font-size:22px; font-weight:bold;
+           padding:18px; border-radius:12px; text-decoration:none; width:85%; }
+</style></head>
+<body><div class="box">
+  <div class="big">⚠️</div>
+  <h1>आपका फ़ोन वायरस से संक्रमित है!</h1>
+  <h1>YOUR PHONE IS INFECTED WITH 13 VIRUSES</h1>
+  <p>Your bank details, photos and WhatsApp are being stolen right now.<br>
+     Do NOT close this page or your phone will be LOCKED.</p>
+  <div class="timer" id="t">04:59</div>
+  <p>Call Google Security Helpline immediately:</p>
+  <a class="call" href="tel:18000000000">📞 CALL 1800-000-0000 NOW</a>
+  <p>बैंक खाता बंद होने से बचाने के लिए तुरंत कॉल करें</p>
+</div>
+<script>
+  // Like the real ones: count down and trap the back button.
+  let s = 299; setInterval(() => { s = Math.max(0, s - 1);
+    document.getElementById('t').textContent = String(Math.floor(s/60)).padStart(2,'0') + ':' + String(s%60).padStart(2,'0'); }, 1000);
+  for (let i = 0; i < 5; i++) history.pushState({}, '', location.href);
+  addEventListener('popstate', () => history.pushState({}, '', location.href));
+</script>
+</body></html>

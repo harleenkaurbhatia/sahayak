@@ -2,10 +2,17 @@ package com.sahayak.app
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.InternalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -18,75 +25,114 @@ class BridgeAgent(
     private val language: String,
     private val profile: String,
     private val screen: ScreenReader,
-    private val tools: ToolRunner,
+    private val steps: StepRunner,
 ) : Brain {
 
-    override suspend fun run(request: String): Outcome {
+    private val prompt = systemPrompt(language, profile) + "\n\n" + TOOL_GUIDE
+
+    override suspend fun warmUp() = quietly("/warm", JSONObject().put("system_prompt", prompt))
+
+    /** For calls that only save time or tidy up: a failure is logged, never shown. */
+    private suspend fun quietly(path: String, body: JSONObject) = withContext(Dispatchers.IO) {
+        try { open(path, body).apply { responseCode; disconnect() } } catch (e: IOException) { Log.i(TAG, "$path: ${e.message}") }
+        Unit
+    }
+
+    override suspend fun run(request: String): Outcome = coroutineScope {
         var session: String? = null
         var results = JSONArray()
 
         repeat(MAX_STEPS) { step ->
+            val t0 = now()
+            val shot = async { screen.screenshotBase64() }
             val body = JSONObject()
                 .put("session", session ?: JSONObject.NULL)
-                .put("system_prompt", systemPrompt(language, profile) + "\n\n" + TOOL_GUIDE)
+                .put("system_prompt", prompt)
                 .put("request", if (step == 0) request else JSONObject.NULL)
                 .put("results", results)
                 .put("elements", screen.describe())
-                .put("screenshot", screen.screenshotBase64() ?: JSONObject.NULL)
+                .put("screenshot", shot.await() ?: JSONObject.NULL)
+            steps.begin()
 
             Log.i(TAG, "Step $step: asking Claude Code")
-            val reply = try {
-                post(body)
-            } catch (e: Exception) {
-                Log.e(TAG, "Bridge error", e)
-                return Outcome(sorry(language), "Sahayak couldn't reach Claude Code on your computer (${e.message}). Nothing was changed.")
-            }
-            session = reply.optString("session").ifBlank { null }
-            val actions = reply.optJSONArray("actions") ?: JSONArray()
-            if (actions.length() == 0) {
-                return Outcome(sorry(language), "Claude Code returned no actions: ${reply.optString("error")}")
-            }
-
+            val t1 = now()
+            var firstAt = 0L
+            var error: String? = null
             results = JSONArray()
-            for (i in 0 until actions.length()) {
-                val action = actions.getJSONObject(i)
-                val name = action.getString("tool")
-                if (name == "finish") {
-                    return Outcome(action.optString("say_to_person"), action.optString("report_for_child"))
+            try {
+                // Lines arrive while we act on the earlier ones, so the first tap doesn't wait for the full reply.
+                val lines = Channel<JSONObject>(Channel.UNLIMITED)
+                val reader = launch(Dispatchers.IO) { stream(body, lines) }
+                for (line in lines) {
+                    val action = line.optJSONObject("action")
+                    if (action == null) {
+                        session = line.optString("session").takeIf { it.isNotBlank() && it != "null" }
+                        error = line.optString("error").takeIf { it.isNotBlank() && it != "null" }
+                        continue
+                    }
+                    if (firstAt == 0L) firstAt = now()
+                    session = line.optString("session")
+                    val name = action.getString("tool")
+                    val notYet = if (name == "finish") steps.refuseFinish() else null
+                    if (notYet != null) { results.put("finish -> $notYet"); continue }
+                    if (name == "finish") {
+                        reader.cancel()
+                        launch { quietly("/end", JSONObject().put("session", session)) }
+                        return@coroutineScope Outcome(action.optString("say_to_person"), action.optString("report_for_child"))
+                    }
+                    results.put("$name -> ${steps.act(name, action)}")
                 }
-                val result = tools.run(name, action)
-                results.put("$name -> $result")
-                // Anything that changes what's on screen or waits on the person ends this batch.
-                if (name in BATCH_ENDERS || result.startsWith("Error") || result.startsWith("Blocked")) break
+            } catch (e: IOException) {
+                Log.e(TAG, "Bridge error", e)
+                error = "couldn't reach Claude Code on your computer (${e.message})"
             }
-            delay(SETTLE_MS)
+            if (results.length() == 0) {
+                val changed = if (step == 0) "Nothing was changed." else "It stopped partway, so please check the phone."
+                return@coroutineScope Outcome(sorry(language), "Sahayak had a problem: ${error ?: "no reply"}. $changed")
+            }
+            val t2 = now()
+            steps.end()?.let { results.put(it) }
+            Log.i(TAG, "TIMING step=$step look=${t1 - t0} think=${firstAt - t1} act=${t2 - firstAt} settle=${now() - t2} actions=${results.length()}")
         }
-        return Outcome(sorry(language), "Sahayak tried $MAX_STEPS steps and could not finish. You may need to help over a call.")
+        Outcome(sorry(language), "Sahayak tried $MAX_STEPS steps and could not finish. You may need to help over a call.")
     }
 
-    private suspend fun post(body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
-        val conn = (URL("$bridgeUrl/step").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 5_000
-            readTimeout = 180_000
-            setRequestProperty("Content-Type", "application/json")
+    private fun now() = android.os.SystemClock.uptimeMillis()
+
+    private fun open(path: String, body: JSONObject) = (URL(bridgeUrl + path).openConnection() as HttpURLConnection).apply {
+        requestMethod = "POST"
+        doOutput = true
+        connectTimeout = 5_000
+        readTimeout = 130_000
+        setRequestProperty("Content-Type", "application/json")
+        outputStream.use { it.write(body.toString().toByteArray()) }
+    }
+
+    /** Sends each reply line to [lines]; closes it, with the error if there was one, at the end. */
+    @OptIn(InternalCoroutinesApi::class)
+    private suspend fun stream(body: JSONObject, lines: Channel<JSONObject>) {
+        var conn: HttpURLConnection? = null
+        // Hanging up is how the computer learns that the parent pressed stop.
+        val hangUp = currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true) { conn?.disconnect() }
+        try {
+            conn = open("/step", body)
+            if (conn.responseCode >= 400) throw IOException("HTTP ${conn.responseCode}")
+            conn.inputStream.bufferedReader().forEachLine { lines.trySend(JSONObject(it)) }
+            lines.close()
+        } catch (e: IOException) {
+            lines.close(e)
+        } finally {
+            hangUp?.dispose()
         }
-        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-        val text = (if (conn.responseCode < 400) conn.inputStream else conn.errorStream).bufferedReader().readText()
-        if (conn.responseCode >= 400) throw RuntimeException("HTTP ${conn.responseCode}: ${text.take(200)}")
-        JSONObject(text)
     }
 
     private companion object {
         const val TAG = "SahayakAgent"
         const val MAX_STEPS = 60
-        const val SETTLE_MS = 1200L
-        val BATCH_ENDERS = setOf("tap", "tap_at", "long_press", "press", "open_app", "scroll", "ask_user")
 
         val TOOL_GUIDE = """
-            Each turn, reply with {"actions": [...]}: the next one or two actions, each an object with "tool" plus
-            its arguments. After an action that changes the screen you'll get the results and the new screen.
+            Each turn, reply with {"actions": [...]}: every action you can already decide from this screen, in
+            order, each an object with "tool" plus its arguments. Then you get the results and the new screen.
             Tools:
             - tap {element_id}            tap an element by [id] from the latest list
             - tap_at {x, y}               tap screen pixel coordinates (only if the element isn't listed)
@@ -95,8 +141,13 @@ class BridgeAgent(
             - scroll {direction}          up | down | left | right
             - press {key}                 back | home | recents | notifications
             - open_app {name}             e.g. WhatsApp, PhonePe, Files, YouTube
+            - phone_status {}             battery, storage, memory, network, DNS, sound, screen, turned-off apps
+            - open_settings {page}        ${PhoneHealth.PAGES.keys.joinToString(" | ")}
+            - app_info {name}             system page of one app: force stop, storage, permissions, enable
+            - volume {change}             up | down | max
+            - torch {state}               on | off
             - wait {seconds}
-            - say {text}                  speak without waiting for a reply
+            - say {text}                  speak while you keep working
             - ask_user {question}         speak a question and hear the answer
             - finish {say_to_person, report_for_child}
         """.trimIndent()

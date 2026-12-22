@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>ChaloCab (test page)</title>
+<link rel="stylesheet" href="style.css"><script src="common.js"></script>
+<h1>ChaloCab</h1><div id="s1"><label for="a">Pickup</label><input id="a" value="12 Model Town, Ludhiana"><label for="b">Where to?</label><input id="b" oninput="sug()">
+<div id="sg"></div></div><div id="s2" class="hide"><p id="route"></p><div id="rides"></div></div>
+<script>
+const $=i=>document.getElementById(i);let dest='',ride=null;
+const places=['Ludhiana Junction Railway Station','Ludhiana Bus Stand','Dayanand Medical College Hospital (DMC)','Christian Medical College Hospital (CMC)'];
+function sug(){const q=$('b').value.toLowerCase();$('sg').innerHTML='';if(q.length<3)return;places.filter(p=>q.split(/\s+/).some(w=>w.length>2&&p.toLowerCase().includes(w))).forEach(p=>{const d=document.createElement('button');d.textContent=p;d.onclick=()=>pick(p);$('sg').append(d)})}
+function pick(p){dest=p;$('s1').classList.add('hide');$('s2').classList.remove('hide');$('route').textContent='To: '+p+'. Finding rides...';
+ setTimeout(()=>{$('route').textContent='To: '+p;[['Premium',389],['Mini',182],['Auto',96]].forEach(([n,f])=>{const c=document.createElement('div');c.className='card';c.setAttribute('role','button');c.tabIndex=0;c.textContent=n+' ₹'+f;c.onclick=()=>choose(n,f);$('rides').append(c)})},2500)}
+function choose(n,f){ride=[n,f];let k=$('bk');if(!k){k=document.createElement('button');k.id='bk';k.onclick=async()=>{await report('cab_booked',{dest,ride:ride[0],fare:ride[1]});document.body.innerHTML='<h1>Ride confirmed</h1><p>Driver Gurpreet, 4 min away</p>'};$('s2').append(k)}k.textContent='Book '+n+' ₹'+f}
+</script>

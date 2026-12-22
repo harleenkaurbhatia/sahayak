@@ -16,8 +16,8 @@ android {
         applicationId = "com.sahayak.app"
         minSdk = 30 // AccessibilityService.takeScreenshot
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
     signingConfigs {
         create("release") {
@@ -52,4 +52,7 @@ android {
 dependencies {
     implementation("com.anthropic:anthropic-java:2.34.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
+    testImplementation("org.json:json:20240303") // the Android one is only a stub in JVM tests
 }
